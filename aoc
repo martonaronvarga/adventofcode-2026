@@ -1,0 +1,96 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+# Paths are resolved relative to the repository, except explicit --input paths
+# (which are relative to the caller's original working directory).
+caller=$PWD
+root=$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)
+cd "$root"
+
+usage() {
+    cat <<'HELP'
+Usage:
+  ./aoc new DAY                          create a solution and empty input files
+  ./aoc run DAY [--sample | --input FILE] [--part 1|2|both] [--release]
+  ./aoc test [DAY]                       test helpers and all days, or one day
+  ./aoc fmt                              format all Zig files
+  ./aoc help
+HELP
+}
+
+die() { printf 'aoc: %s\n' "$*" >&2; exit 1; }
+need_zig() { command -v zig >/dev/null || die 'Enter the dev shell first: nix develop'; }
+
+day_name() {
+    [[ $1 =~ ^[0-9]{1,2}$ ]] || die 'DAY must be an integer from 1 to 25'
+    local n=$((10#$1))
+    (( n >= 1 && n <= 25 )) || die 'DAY must be between 1 and 25'
+    printf 'day%02d' "$n"
+}
+
+command=${1:-help}
+if (($#)); then shift; fi
+case "$command" in
+    new)
+        (($# == 1)) || die 'Usage: ./aoc new DAY'
+        day=$(day_name "$1")
+        if [[ ! -e src/$day.zig ]]; then
+            cp templates/day.zig "src/$day.zig"
+        fi
+        for dir in inputs examples; do
+            [[ -e $dir/$day.txt ]] || touch "$dir/$day.txt"
+        done
+        printf 'Ready: src/%s.zig, inputs/%s.txt, examples/%s.txt\n' "$day" "$day" "$day"
+        ;;
+    run)
+        (($# >= 1)) || die 'Usage: ./aoc run DAY [options]'
+        day=$(day_name "$1"); shift
+        source="src/$day.zig"
+        input="inputs/$day.txt"
+        part=both
+        optimization=()
+        while (($#)); do
+            case "$1" in
+                --sample) input="examples/$day.txt"; shift ;;
+                --input)
+                    (($# >= 2)) || die '--input requires a path'
+                    input=$2
+                    [[ $input = /* ]] || input="$caller/$input"
+                    shift 2 ;;
+                --part)
+                    (($# >= 2)) || die '--part requires 1, 2 or both'
+                    part=$2
+                    [[ $part = 1 || $part = 2 || $part = both ]] || die 'Invalid part'
+                    shift 2 ;;
+                --release) optimization=(-Ofast); shift ;;
+                *) die "Unknown option: $1" ;;
+            esac
+        done
+        [[ -f $source ]] || die "No solution; run ./aoc new ${day#day}"
+        [[ -f $input ]] || die "Missing input: $input (paste the puzzle input into this file)"
+        [[ -s $input ]] || die "Empty input: $input"
+        need_zig
+        exec zig run "$source" "${optimization[@]}" -- "$input" "$part"
+        ;;
+    test)
+        (($# <= 1)) || die 'Usage: ./aoc test [DAY]'
+        need_zig
+        if (($#)); then
+            day=$(day_name "$1")
+            [[ -f src/$day.zig ]] || die "No solution: src/$day.zig"
+            exec zig test "src/$day.zig"
+        fi
+        zig test src/aoc.zig
+        for source in src/day[0-9][0-9].zig; do
+            [[ -f $source ]] || continue
+            zig test "$source"
+        done
+        ;;
+    fmt)
+        (($# == 0)) || die 'Usage: ./aoc fmt'
+        need_zig
+        exec zig fmt src templates
+        ;;
+    help|-h|--help) usage ;;
+    *) usage >&2; die "Unknown command: $command" ;;
+esac
